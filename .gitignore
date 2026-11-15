@@ -1,3 +1,10 @@
+#opencv source directory or binaries
 opencv-5.0.0/
-opencv-build/
-opencv-install/
+opencv/
+
+#for Dyer's LSP
+compile_commands.json
+
+#build process - differs between systems
+CMakeLists.txt
+build/
