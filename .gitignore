@@ -8,3 +8,5 @@ compile_commands.json
 #build process - differs between systems
 CMakeLists.txt
 build/
+
+*.ply

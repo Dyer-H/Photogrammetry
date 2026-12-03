@@ -18,12 +18,16 @@
 // =============================================================================
 
 #include <opencv2/opencv.hpp>
+#include <opencv2/geometry.hpp>
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
+#include <algorithm>
+#include <cmath>
 
 // Everything we know about one photo as it moves through the pipeline.
 struct Frame {
@@ -33,6 +37,10 @@ struct Frame {
     cv::Mat R, t;                        // Stage 3 / 5 (world -> camera)
     cv::Mat P;                           // P = K * [R | t]  (used by Stage 4)
     std::map<int, int> kpToPoint;        // keypoint index -> index in the 3D cloud
+};
+struct PairMatches {
+    int imageIdx;
+    std::vector<cv::DMatch> goodMatches;
 };
 
 // -----------------------------------------------------------------------------
@@ -109,6 +117,42 @@ void computeP(Frame& f, const cv::Mat& K) {
 //   In:  two Frames with P, their matched points, which matches to use
 //   Out: new 3D points added to the cloud, linked to keypoints in both frames
 // -----------------------------------------------------------------------------
+//decide whether a newly triangulated point is trustworthy.
+// a, b = the two cameras; X = the new 3D point;
+// seenInA, seenInB = where that point was actually seen in each photo.
+bool isGoodPoint(const Frame& a, const Frame& b, const cv::Point3d& X,
+                 const cv::Point2f& seenInA, const cv::Point2f& seenInB) {
+    cv::Mat X3 = (cv::Mat_<double>(3, 1) << X.x, X.y, X.z);        // the point
+    cv::Mat X4 = (cv::Mat_<double>(4, 1) << X.x, X.y, X.z, 1.0);   // same, with the extra 1
+
+    for (int c = 0; c < 2; ++c) {                  // check camera a, then camera b
+        const Frame& f = (c == 0) ? a : b;
+        const cv::Point2f& seen = (c == 0) ? seenInA : seenInB;
+
+        // Check 1: in front of the camera? (depth must be positive)
+        cv::Mat inCamera = f.R * X3 + f.t;
+        if (inCamera.at<double>(2) <= 0) return false;
+
+        // Check 2: does it line up with the photo? (reprojection error in pixels)
+        cv::Mat p = f.P * X4;
+        double u = p.at<double>(0) / p.at<double>(2);
+        double v = p.at<double>(1) / p.at<double>(2);
+        if (std::hypot(u - seen.x, v - seen.y) > 4.0) return false;
+    }
+
+    // Check 3: did the two cameras see it from different enough angles?
+    cv::Mat centerA = -a.R.t() * a.t;              // camera position = -R^T t
+    cv::Mat centerB = -b.R.t() * b.t;
+    cv::Mat rayA = X3 - centerA;                   // line of sight from each camera
+    cv::Mat rayB = X3 - centerB;
+    double cosAngle = rayA.dot(rayB) / (cv::norm(rayA) * cv::norm(rayB));
+    cosAngle = std::max(-1.0, std::min(1.0, cosAngle));
+    double angleDeg = std::acos(cosAngle) * 180.0 / CV_PI;
+    if (angleDeg < 1.0) return false;
+
+    return true;   // passed all three checks
+}
+
 void triangulate(Frame& a, Frame& b, const std::vector<cv::DMatch>& matches,
                  std::vector<cv::Point3d>& cloud) {
     if (matches.empty()) return;
@@ -124,6 +168,8 @@ void triangulate(Frame& a, Frame& b, const std::vector<cv::DMatch>& matches,
         cv::Point3d X(points4D.at<double>(0, i) / w,
                       points4D.at<double>(1, i) / w,
                       points4D.at<double>(2, i) / w);
+
+        if(!isGoodPoint(a,b,X,ptsA[i], ptsB[i])) continue;
         // SIMPLIFICATION: no filtering. OUR WORK: drop points behind a camera,
         // with large reprojection error, or seen at a tiny angle.
         int id = (int)cloud.size();
@@ -133,9 +179,7 @@ void triangulate(Frame& a, Frame& b, const std::vector<cv::DMatch>& matches,
     }
 }
 
-// -----------------------------------------------------------------------------
-// Write the cloud as a PLY file (open in MeshLab / CloudCompare / our viewer)
-// -----------------------------------------------------------------------------
+
 void writePly(const std::string& path, const std::vector<cv::Point3d>& cloud) {
     std::ofstream f(path);
     f << "ply\nformat ascii 1.0\nelement vertex " << cloud.size()
@@ -143,7 +187,8 @@ void writePly(const std::string& path, const std::vector<cv::Point3d>& cloud) {
     for (const auto& p : cloud) f << p.x << " " << p.y << " " << p.z << "\n";
 }
 
-// =============================================================================
+
+
 int main(int argc, char** argv) {
     if (argc < 2) { std::cerr << "Usage: sfm_reference <templeR_par.txt>\n"; return 1; }
 
@@ -198,27 +243,83 @@ int main(int argc, char** argv) {
 
     // ---------------- STAGE 5: grow the model (images 2, 3, ...) ----------------
     for (size_t i = 2; i < frames.size(); ++i) {
-        Frame& prev = frames[i - 1];
+        std::vector<PairMatches> pairMatches;
         Frame& curr = frames[i];
-        std::vector<cv::DMatch> matches = matchFeatures(prev, curr);
+
+        for(int back=1; back<=3; back++) {
+            if(back >i) {
+                break;
+            }
+            Frame& prev = frames[i - back];
+            
+            std::vector<cv::DMatch> matches = matchFeatures(prev, curr);
+
+            if (matches.size() < 8) {
+                std::cout << "Stage 5: too few matches at image " << i << "\n";
+                continue;
+            }
+            //Turn the matches into two lists of pixel positions
+            std::vector<cv::Point2f> ptsPrev, ptsCurr;
+            matchesToPoints(prev, curr, matches, ptsPrev, ptsCurr);
+
+            // Ask findEssentialMat which matches fit the camera geometry.
+            //    It fills "mask" with 1 (good) or 0 (bad) for each match.
+            cv::Mat mask;
+            cv::findEssentialMat(ptsPrev, ptsCurr, K, cv::RANSAC, 0.999, 1.0, 1000, mask);
+            if (mask.empty()) continue;
+
+            //Keep only the matches marked good
+            std::vector<cv::DMatch> goodMatches;
+            for (int k = 0; k < (int)matches.size(); ++k)
+                if (mask.at<uchar>(k))
+                    goodMatches.push_back(matches[k]);
+
+            std::cout << "Stage 5: image " <<i << " vs "<< i-back << " kept " << goodMatches.size()
+                    << " of " << matches.size() << " matches\n";
+
+
+            
+            pairMatches.push_back(PairMatches{int(i)-back,goodMatches});
+        }
+        if(pairMatches.empty()) {
+            std::cout << "No Pair Matches\n";
+            break;
+        }
+
 
         // Split the matches:
         //  - prev keypoint already has a 3D point -> use it to find curr's pose (PnP)
         //  - otherwise -> a candidate for a new 3D point (triangulate later)
         std::vector<cv::Point3f> objectPoints;   // known 3D points
         std::vector<cv::Point2f> imagePoints;    // where curr sees them
-        std::vector<cv::DMatch> newMatches;
-        for (const auto& m : matches) {
-            auto it = prev.kpToPoint.find(m.queryIdx);
-            if (it != prev.kpToPoint.end()) {
-                cv::Point3d X = cloud[it->second];
-                objectPoints.emplace_back((float)X.x, (float)X.y, (float)X.z);
-                imagePoints.push_back(curr.keypoints[m.trainIdx].pt);
-                curr.kpToPoint[m.trainIdx] = it->second;   // curr also sees this point
-            } else {
-                newMatches.push_back(m);
+        std::vector<std::pair<int,int>> pnpLinks;
+        std::map<int, int> anchors;
+        std::set<int> conflicts;
+
+
+        for (const auto& entry : pairMatches) {
+            Frame& prev = frames[entry.imageIdx];
+            for (const auto& m : entry.goodMatches){
+                auto it = prev.kpToPoint.find(m.queryIdx);
+                if (it != prev.kpToPoint.end()) {
+                    int id = it->second;
+                    auto a = anchors.find(m.trainIdx);
+                    if(a ==anchors.end()) {
+                        anchors[m.trainIdx] = id;
+                    }
+                    if(a->second != id) {
+                        conflicts.insert(m.trainIdx);
+                    }
+                    if(a->second == id) {
+                        continue;
+                    }
+                } 
             }
         }
+
+        
+
+        
         if (objectPoints.size() < 6) { std::cout << "Stage 5: stopped at image " << i << "\n"; break; }
 
         cv::Mat rvec, tvec, pnpInliers;
@@ -228,6 +329,11 @@ int main(int argc, char** argv) {
         curr.t = tvec;
         computeP(curr, K);
 
+        for(int r=0; r<pnpInliers.rows; ++r) {
+            int k = pnpInliers.at<int>(r);
+            curr.kpToPoint[pnpLinks[k].first] = pnpLinks[k].second;
+        }
+
         triangulate(prev, curr, newMatches, cloud);   // Stage 4 again
         std::cout << "Stage 5: image " << i << " placed (" << pnpInliers.rows
                   << " PnP inliers), cloud now " << cloud.size() << " points\n";
@@ -235,6 +341,13 @@ int main(int argc, char** argv) {
         // OUR WORK: bundle adjustment would go here (every few images and at the
         // end): refine all R, t and cloud points together by minimizing
         // reprojection error. OpenCV does not provide this.
+        std::cout << "Stage 5: image " << i << " placed (" << pnpInliers.rows
+            << " PnP inliers), cloud now " << cloud.size() << " points\n";
+
+        writePly("stage5_after_image_" + std::to_string(i) + ".ply", cloud);
+
+
+
     }
     writePly("stage5_points.ply", cloud);
 
