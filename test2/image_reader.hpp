@@ -9,6 +9,7 @@ class ImageReader {
   public:
     ImageReader(std::string dir_path);
     std::vector<cv::Mat> readImages();
+    std::vector<cv::Mat> readCameras();
 
   private:
     std::string m_dir_path;

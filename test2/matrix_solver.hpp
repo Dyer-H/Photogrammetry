@@ -17,6 +17,10 @@ class MatrixSolver{
       double f_confidence = 0.99,
       int f_maxIters = 500
     );
+    static std::vector<cv::Mat> solveEssentialMatrices(
+      std::vector<cv::Mat>& fundamental_matrices,
+      std::vector<cv::Mat>& cameras
+    );
 };
 
 #endif
