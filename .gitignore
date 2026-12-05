@@ -9,4 +9,8 @@ compile_commands.json
 CMakeLists.txt
 build/
 
+#3-D point clouds
 *.ply
+
+#Dyer dataset
+test2/temple/
