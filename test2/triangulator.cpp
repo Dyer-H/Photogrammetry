@@ -1,7 +1,6 @@
 #include <opencv2/core/mat.hpp>
 #include <opencv2/calib3d.hpp>
 #include <opencv2/core/hal/interface.h>
-#include <iostream>
 #include <vector>
 #include "triangulator.hpp"
 #include "feature.hpp"
@@ -18,7 +17,7 @@ void Triangulator::recoverPoses(
       essential_matrices[i],
       features.image_pairs[i].points_1,
       features.image_pairs[i].points_2,
-      cameras[i],
+      cameras[features.image_pairs[i].img_1_idx],
       rotation,
       translation
     );

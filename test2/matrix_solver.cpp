@@ -31,12 +31,13 @@ std::vector<cv::Mat> MatrixSolver::solveFundamentalMatrices(
 }
 
 std::vector<cv::Mat> MatrixSolver::solveEssentialMatrices(
+  Features& features,
   std::vector<cv::Mat>& fundamental_matrices,
   std::vector<cv::Mat>& cameras
 ){
   std::vector<cv::Mat> essential_matrices;
-  for (size_t i=0; i<fundamental_matrices.size(); i++){
-    cv::Mat essential_matrix_temp = cameras[i+1].t() * fundamental_matrices[i] * cameras[i];
+  for (size_t i=0; i<features.image_pairs.size(); i++){
+    cv::Mat essential_matrix_temp = cameras[features.image_pairs[i].img_1_idx].t() * fundamental_matrices[i] * cameras[features.image_pairs[i].img_2_idx];
     cv::SVD svd(essential_matrix_temp, cv::SVD::FULL_UV);
 
     double temp = (svd.w.at<double>(0) + svd.w.at<double>(1)) / 2.0;

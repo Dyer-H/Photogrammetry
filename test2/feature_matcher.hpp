@@ -46,43 +46,45 @@ Features FeatureMatcher<T, U>::detectFeatures(std::vector<cv::Mat>& images){
   }
 
   for(size_t i=0; i<descriptors.size() - 1; i++){
-    std::vector<std::vector<cv::DMatch>> all_matches;
-    std::vector<cv::DMatch> good_matches;
-    std::vector<cv::Point2f> points_1, points_2;
+    for(size_t j=i+1; j<descriptors.size(); j++){
+      std::vector<std::vector<cv::DMatch>> all_matches;
+      std::vector<cv::DMatch> good_matches;
+      std::vector<cv::Point2f> points_1, points_2;
 
-    m_matching_algorithm->knnMatch(
-      descriptors[i],
-      descriptors[i+1],
-      all_matches,
-      2
-    );
+      m_matching_algorithm->knnMatch(
+        descriptors[i],
+        descriptors[j],
+        all_matches,
+        2
+      );
 
-    // Lowe's Ratio Test to filter good matches
-    for(const std::vector<cv::DMatch>& curr_matches: all_matches){
-      if(curr_matches.size() < 2)
-        continue;
+      // Lowe's Ratio Test to filter good matches
+      for(const std::vector<cv::DMatch>& curr_matches: all_matches){
+        if(curr_matches.size() < 2)
+          continue;
 
-      const cv::DMatch& first  = curr_matches[0];
-      const cv::DMatch& second = curr_matches[1];
+        const cv::DMatch& first  = curr_matches[0];
+        const cv::DMatch& second = curr_matches[1];
 
-      if (first.distance < LOWES_RATIO * second.distance)
-        good_matches.push_back(first);
+        if (first.distance < LOWES_RATIO * second.distance)
+          good_matches.push_back(first);
 
+      }
+      
+      for (const cv::DMatch& match: good_matches){
+          points_1.push_back(keypoints[i][match.queryIdx].pt);
+          points_2.push_back(keypoints[j][match.trainIdx].pt);
+      }
+
+      ImagePairMatch image_pair = {
+        i,
+        j,
+        std::move(points_1),
+        std::move(points_2),
+        std::move(good_matches)
+      };
+      image_pairs.push_back(std::move(image_pair));
     }
-    
-    for (const cv::DMatch& match: good_matches){
-        points_1.push_back(keypoints[i][match.queryIdx].pt);
-        points_2.push_back(keypoints[i+1][match.trainIdx].pt);
-    }
-
-    ImagePairMatch image_pair = {
-      i,
-      i+1,
-      std::move(points_1),
-      std::move(points_2),
-      std::move(good_matches)
-    };
-    image_pairs.push_back(std::move(image_pair));
   }
 
   Features features = {

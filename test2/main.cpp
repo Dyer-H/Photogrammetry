@@ -7,15 +7,15 @@
 #include "feature_matcher.hpp"
 #include "matrix_solver.hpp"
 #include "triangulator.hpp"
+#include "observation.hpp"
+#include "track_generator.hpp"
 
 using namespace cv;
 
 int main(){
-  ImageReader imageReader  = ImageReader("test2/fountain/fountain_dense/urd");
+  ImageReader imageReader  = ImageReader("test2/fountain");
   std::vector<Mat> images  = imageReader.readImages();
   std::vector<Mat> cameras = imageReader.readCameras();
-
-  std::cout << images.size() << std::endl;
 
   // feature matching between 2 images
   // can experiment with parameters later
@@ -28,7 +28,11 @@ int main(){
 
   //find essential matrices
   std::vector<cv::Mat> fundamental_matrices = MatrixSolver::solveFundamentalMatrices(features);
-  std::vector<cv::Mat> essential_matrices   = MatrixSolver::solveEssentialMatrices(fundamental_matrices, cameras);
+  std::vector<cv::Mat> essential_matrices   = MatrixSolver::solveEssentialMatrices(features, fundamental_matrices, cameras);
+
+  //generate feature tracks (necessary for bundle adjustment)
+  TrackGenerator::createGlobalFeatureIndex(features);
+  std::vector<std::vector<Observation>> feature_tracks = TrackGenerator::generateTracks(features);
   
   //triangulate coordinates
   Triangulator::recoverPoses(essential_matrices, cameras, features);

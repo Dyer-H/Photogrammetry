@@ -4,6 +4,8 @@
 #include <opencv2/core/mat.hpp>
 #include <opencv2/calib3d.hpp>
 #include <vector>
+#include <array>
+#include <tuple>
 #include "feature.hpp"
 
 class MatrixSolver{
@@ -18,6 +20,7 @@ class MatrixSolver{
       int f_maxIters = 500
     );
     static std::vector<cv::Mat> solveEssentialMatrices(
+      Features& features,
       std::vector<cv::Mat>& fundamental_matrices,
       std::vector<cv::Mat>& cameras
     );
