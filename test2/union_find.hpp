@@ -2,17 +2,26 @@
 #define UNION_FIND_HPP
 
 #include <vector>
+#include <unordered_set>
+#include <cstddef>
 
-//Chat Generated
 class UnionFind {
-  private:
+private:
     std::vector<size_t> m_parent;
     std::vector<size_t> m_size;
 
-  public:
-    explicit UnionFind(size_t num_observations);
+    // Images represented in each component.
+    std::vector<std::unordered_set<size_t>> m_images;
+
+public:
+    explicit UnionFind(const std::vector<size_t>& image_ids);
+
     size_t find(size_t observation_id);
-    void unite(size_t a, size_t b);
+
+    // Returns false if merging would create
+    // two observations from the same image.
+    bool unite(size_t a, size_t b);
+
     std::vector<std::vector<size_t>> getComponents();
     size_t size() const;
 };

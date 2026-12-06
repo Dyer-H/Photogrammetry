@@ -27,16 +27,20 @@ int main(){
   Features features = matcher.detectFeatures(images);
 
   //find essential matrices
-  std::vector<cv::Mat> fundamental_matrices = MatrixSolver::solveFundamentalMatrices(features);
-  std::vector<cv::Mat> essential_matrices   = MatrixSolver::solveEssentialMatrices(features, fundamental_matrices, cameras);
+  std::vector<cv::Mat> essential_masks;
+  std::vector<cv::Mat> essential_matrices = MatrixSolver::solveEssentialMatrices(features, essential_masks, cameras);
 
   //generate feature tracks (necessary for bundle adjustment)
   TrackGenerator::createGlobalFeatureIndex(features);
-  std::vector<std::vector<Observation>> feature_tracks = TrackGenerator::generateTracks(features);
+  std::vector<std::vector<Observation>> feature_tracks = TrackGenerator::generateTracks(features, essential_masks);
   
   //triangulate coordinates
-  Triangulator::recoverPoses(essential_matrices, cameras, features);
-  Triangulator::computeRelativePoses();
+  Triangulator::recoverPoses(essential_matrices, essential_masks, cameras, features);
+  Triangulator::initializePoses(images.size());
+  Triangulator::triangulateInitial(features, feature_tracks, cameras);
+  Triangulator::reconstructIncremental(features, feature_tracks, cameras);
+
+  Triangulator::exportPointCloud("fountain.ply");
 
   return 0;
 }
